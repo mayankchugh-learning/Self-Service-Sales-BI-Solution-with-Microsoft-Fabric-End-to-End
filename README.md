@@ -1,40 +1,33 @@
-# Sales SSBI Semantic Model (Episode 1)
+# Sales SSBI — Microsoft Fabric pipeline
 
-Excel + Azure SQL to Microsoft Fabric Lakehouse (Bronze / Silver / Gold) to Power BI semantic model — built and validated entirely in the browser.
+Excel + Azure SQL through a Bronze / Silver / Gold medallion into a Power BI Direct Lake semantic model.
 
-## Source of truth
+This repository holds the **local pandas reference pipeline** and the **Fabric Spark notebooks**. Source workbooks, runbooks, and published content are not included.
 
-**`docs/runbooks/Sales_SSBI_Execution_Runbook.docx`** is the corrected, end-to-end Fabric implementation (Phases 1-12). Follow that runbook in a real tenant. Everything else in this repo is aligned to it: local reference pipeline, DAX library, notes, and episode content.
-
-Do not treat older `docs/runbooks/drafts/Sales_SSBI_Execution_Runbook-*.docx` drafts as authoritative.
-
-## Repository layout
+## Layout
 
 | Path | Role |
 |---|---|
-| `data/sources/` | Dual sources: Excel workbook + Azure SQL sim DB (10,593 transactions) |
-| `data/output/` | Local pipeline outputs (parquet, Gold CSVs, `actual_facts.json`) — gitignored |
-| `pipeline/` | Local pandas medallion script, Azure SQL loader, Fabric Silver/Gold notebooks |
-| `docs/` | DAX measure library + architecture / teaching notes |
-| `docs/runbooks/` | Canonical Execution Runbook (+ `drafts/` for older versions) |
-| `content/` | YouTube plan/transcript/deck, LinkedIn/Medium posts, report `.pbix` |
-| `assets/screenshots/` | Fabric Lakehouse / pipeline UI screenshots |
-| `planning/` | Archived `files*.zip` snapshots / planning packs |
+| `pipeline/medallion_pipeline.py` | Local Bronze → Silver → Gold reference (pandas). Same grain and validation numbers as Fabric. |
+| `pipeline/Silver_Conform.ipynb` | Fabric notebook: reconcile Bronze CSVs, de-dupe, join dims, write `silver_fact_sales` (includes `RegionMonthKey`). |
+| `pipeline/Gold_Aggregate.ipynb` | Fabric notebook: Gold KPI tables + `dim_target` from `silver_fact_sales`. |
+| `pipeline/SSBI-01-NB.ipynb` | Exploratory Bronze smoke check. Prefer Silver_Conform + Gold_Aggregate for the real build. |
+| `pipeline/load_excel_to_azuresql.py` | Load Excel sheets into Azure SQL (`Transactions`, `DimStore`, `DimProduct`, `DimTarget`). |
+| `pipeline/test_azuresql_connection.py` | Connectivity check only (no data load). |
+| `requirements.txt` / `pyproject.toml` | Python 3.13 deps: pandas, openpyxl, pyarrow, pyodbc, sqlalchemy. |
 
-## Key artifacts
+## Source data (not in git)
 
-| Artifact | Role |
+Place these under `data/sources/` before running the local pipeline:
+
+| File | Used by |
 |---|---|
-| `docs/runbooks/Sales_SSBI_Execution_Runbook.docx` | Step-by-step Fabric + Power BI web build |
-| `pipeline/medallion_pipeline.py` | Local pandas Bronze-Silver-Gold reference (same validation numbers) |
-| `pipeline/load_excel_to_azuresql.py` | Load Excel sheets into Azure SQL (Phase 4) |
-| `data/sources/Sales_Excel_Source.xlsx` / `Sales_AzureSQL_Sim.db` | Dual sources |
-| `docs/dax_measures.md` | Ten Phase-10 DAX measures (`silver_fact_sales` / `dim_target`) |
-| `docs/Sales_SSBI_Semantic_Model_Notes.md` | Architecture + teaching narrative |
-| `content/Sales_SSBI_Semantic_Model_YouTube_Lecture.pptx` | 9-slide lecture deck |
-| `content/Sales_SSBI_YouTube_Video_Plan.md` | Chapters, shot list, packaging |
-| `content/Sales_SSBI_YouTube_Transcript.md` | Spoken teleprompter script |
-| Notebook + cell transcript + LinkedIn / Medium | Episode delivery pack |
+| `Sales_Excel_Source.xlsx` | Sheets: `Transactions`, `DimStore`, `DimProduct`, `DimTarget` |
+| `Sales_AzureSQL_Sim.db` | SQLite stand-in for Azure SQL (`Transactions` table) |
+
+`pipeline/medallion_pipeline.py` writes to `data/output/` (`silver_fact_sales.parquet`, Gold CSVs, `actual_facts.json`).
+
+Expect **10,593** transaction rows in both sources; they must match on `TransactionID`.
 
 ## Local quick start
 
@@ -43,30 +36,43 @@ pip install -r requirements.txt
 python pipeline/medallion_pipeline.py
 ```
 
-Writes under `data/output/`: `silver_fact_sales.parquet`, Gold CSVs, and `actual_facts.json`.
+## Azure SQL (optional)
 
-Azure SQL load (needs ODBC Driver 18 + network access): set `SSBI_AZURE_SQL_*` env vars or edit the placeholders in `pipeline/load_excel_to_azuresql.py`, then run it. Do not commit real passwords.
+Needs [ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server), network access, and your client IP allowed on the server firewall.
 
-## Fabric build (summary)
+Set env vars (do not commit passwords):
 
-1. Workspace Sales-SSBI-Project, lakehouse Sales_SSBI_Lakehouse
-2. Upload Excel to Files/raw_excel/; provision Azure SQL; load four tables
-3. Pipeline Bronze_Ingest_Pipeline: Excel + Azure SQL transactions, ForEach for dims
-4. Notebooks Silver_Conform / Gold_Aggregate (include RegionMonthKey, cast Target)
-5. Default semantic model (Direct Lake): relationships on RegionMonthKey and Date
-6. Ten DAX measures from `docs/dax_measures.md`; two report pages; validate Phase 12 numbers
+- `SSBI_AZURE_SQL_SERVER`
+- `SSBI_AZURE_SQL_DATABASE`
+- `SSBI_AZURE_SQL_USERNAME`
+- `SSBI_AZURE_SQL_PASSWORD`
+
+```bash
+python pipeline/test_azuresql_connection.py
+python pipeline/load_excel_to_azuresql.py
+```
+
+`load_excel_to_azuresql.py` appends into tables that already exist. Verify with `SELECT COUNT(*) FROM Transactions;` — expect 10593.
+
+## Fabric notebooks
+
+Upload and run in workspace **Sales-SSBI-Project**, lakehouse **SalesSSBI_Lakehouse**.
+
+1. Land Bronze CSVs: `Files/bronze/excel/Transactions.csv`, `Files/bronze/azuresql/Transactions.csv`, `Files/bronze/dims/DimStore.csv`, `DimProduct.csv`.
+2. Run `Silver_Conform.ipynb` → Delta table `silver_fact_sales` (composite `RegionMonthKey` is written here because Direct Lake web modeling cannot add calculated columns).
+3. Run `Gold_Aggregate.ipynb` → `gold_by_region` / `gold_by_category` / `gold_by_channel`, `gold_yoy_by_region`, `dim_target`.
+4. Default semantic model (Direct Lake): relate fact to `dim_target` on `RegionMonthKey` and to Date.
 
 ## Validation checkpoints
 
 | Check | Expected |
 |---|---|
+| Excel / Azure SQL row counts | 10,593 = 10,593 |
+| Fact rows after de-dupe + join | 10,593 |
+| Null Region / Brand after join | 0 / 0 |
 | Total Revenue | $31,856,730.94 |
 | Total Units | 13,851 |
 | Company GM% | 53.60% |
 | Company YoY% | -2.04% |
 | Target Accuracy% | 95.86% |
-| APAC / Americas YoY% | +0.49% / -4.92% |
-
-## Stack
-
-Python 3.13, pandas, openpyxl, pyodbc, Microsoft Fabric, Power BI (web / Direct Lake)
+| YoY by Region | APAC +0.49% · EMEA −2.48% · Americas −4.92% |
