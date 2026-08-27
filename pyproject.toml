@@ -1,0 +1,13 @@
+[project]
+name = "sales-ssbi-semantic-model"
+version = "0.1.0"
+description = "Sales SSBI Episode 1 — Excel + Azure SQL through Fabric medallion into a Power BI semantic model"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "pandas",
+    "pyodbc",
+    "sqlalchemy",
+    "openpyxl",
+    "pyarrow",
+]
